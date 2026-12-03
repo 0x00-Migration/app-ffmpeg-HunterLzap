@@ -175,15 +175,21 @@ export function getSettings(): AppSettings {
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   const current = getSettings()
+  const rawQuality = patch.defaultQuality as string | undefined
+  const normalizedQuality: AppSettings['defaultQuality'] =
+    rawQuality === 'high'
+      ? 'high'
+      : rawQuality === 'low' || rawQuality === 'small'
+        ? 'low'
+        : rawQuality === 'medium' || rawQuality === 'balanced'
+          ? 'medium'
+          : current.defaultQuality
   const next: AppSettings = {
     defaultFormat:
       patch.defaultFormat === 'mp4' || patch.defaultFormat === 'webm' || patch.defaultFormat === 'mov' || patch.defaultFormat === 'mkv'
         ? patch.defaultFormat
         : current.defaultFormat,
-    defaultQuality:
-      patch.defaultQuality === 'high' || patch.defaultQuality === 'medium' || patch.defaultQuality === 'low'
-        ? patch.defaultQuality
-        : current.defaultQuality,
+    defaultQuality: normalizedQuality,
     defaultAudioBitrate:
       patch.defaultAudioBitrate === 128 || patch.defaultAudioBitrate === 192 || patch.defaultAudioBitrate === 320
         ? patch.defaultAudioBitrate
@@ -313,4 +319,9 @@ export function updateJob(id: string, patch: Partial<Omit<JobRecord, 'id' | 'cre
 export function deleteJob(id: string): boolean {
   const info = db.prepare('DELETE FROM jobs WHERE id = ?').run(id)
   return info.changes > 0
+}
+
+export function deleteAllJobs(): number {
+  const info = db.prepare('DELETE FROM jobs').run()
+  return info.changes
 }

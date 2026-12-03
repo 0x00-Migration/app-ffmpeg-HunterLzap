@@ -228,9 +228,19 @@ export async function buildTranscodeArgs(opts: {
   inputPath: string
   outputPath: string
   format: 'mp4' | 'webm' | 'mov' | 'mkv'
-  quality: 'high' | 'medium' | 'low'
+  quality: 'high' | 'medium' | 'low' | 'copy'
   hasAudio: boolean
 }): Promise<string[]> {
+  if (opts.quality === 'copy') {
+    const args = ['-i', opts.inputPath, '-c:v', 'copy']
+    if (opts.hasAudio) args.push('-c:a', 'copy')
+    else args.push('-an')
+    if (opts.format === 'mp4' || opts.format === 'mov') {
+      args.push('-movflags', '+faststart')
+    }
+    args.push(opts.outputPath)
+    return args
+  }
   const encoders = await getAvailableEncoders()
   const args = ['-i', opts.inputPath, ...pickVideoCodecArgs(encoders, opts.format, opts.quality)]
   if (opts.hasAudio) {
@@ -251,7 +261,25 @@ export async function buildTrimArgs(opts: {
   startSec: number
   endSec: number
   hasAudio: boolean
+  mode?: 'accurate' | 'fast'
 }): Promise<string[]> {
+  if (opts.mode === 'fast') {
+    const args = [
+      '-ss',
+      String(opts.startSec),
+      '-to',
+      String(opts.endSec),
+      '-i',
+      opts.inputPath,
+      '-c:v',
+      'copy',
+      ...(opts.hasAudio ? ['-c:a', 'copy'] : ['-an']),
+      '-movflags',
+      '+faststart',
+      opts.outputPath,
+    ]
+    return args
+  }
   const encoders = await getAvailableEncoders()
   const duration = Math.max(0.1, opts.endSec - opts.startSec)
   const args = [
@@ -276,10 +304,42 @@ export async function buildExtractAudioArgs(opts: {
   inputPath: string
   outputPath: string
   bitrateKbps: 128 | 192 | 320
+  sampleRate?: 44100 | 48000
+  startSec?: number
+  endSec?: number
 }): Promise<string[]> {
   const encoders = await getAvailableEncoders()
   const codec = encoders.has('libmp3lame') ? 'libmp3lame' : 'mp3'
-  return ['-i', opts.inputPath, '-vn', '-c:a', codec, '-b:a', `${opts.bitrateKbps}k`, opts.outputPath]
+  const sr = opts.sampleRate === 48000 ? 48000 : 44100
+  const hasRange =
+    typeof opts.startSec === 'number' &&
+    typeof opts.endSec === 'number' &&
+    Number.isFinite(opts.startSec) &&
+    Number.isFinite(opts.endSec) &&
+    opts.endSec > opts.startSec
+  const args: string[] = []
+  if (hasRange) {
+    args.push('-ss', String(opts.startSec))
+  }
+  args.push('-i', opts.inputPath)
+  if (hasRange) {
+    args.push('-t', String(Math.max(0.1, opts.endSec! - opts.startSec!)))
+  }
+  args.push('-vn', '-c:a', codec, '-b:a', `${opts.bitrateKbps}k`, '-ar', String(sr), opts.outputPath)
+  return args
+}
+
+function pickCompressCrfArgs(encoders: Set<string>, crf: number): string[] {
+  const clamped = Math.max(18, Math.min(32, Math.round(crf)))
+  if (encoders.has('libx264')) {
+    return ['-c:v', 'libx264', '-crf', String(clamped), '-preset', 'veryfast', '-pix_fmt', 'yuv420p']
+  }
+  if (encoders.has('libopenh264')) {
+    const kbps = Math.max(350, Math.round(4500 * Math.pow(0.84, clamped - 18)))
+    return ['-c:v', 'libopenh264', '-b:v', `${kbps}k`, '-pix_fmt', 'yuv420p']
+  }
+  const qv = Math.max(2, Math.min(15, Math.round(2 + (clamped - 18) * 0.8)))
+  return ['-c:v', 'mpeg4', '-q:v', String(qv), '-pix_fmt', 'yuv420p']
 }
 
 export async function buildCompressArgs(opts: {
@@ -287,6 +347,7 @@ export async function buildCompressArgs(opts: {
   outputPath: string
   scale: 'original' | '1080' | '720' | '480'
   quality: 'high' | 'medium' | 'low'
+  crf?: number
   hasAudio: boolean
 }): Promise<string[]> {
   const encoders = await getAvailableEncoders()
@@ -295,9 +356,14 @@ export async function buildCompressArgs(opts: {
     const targetH = Number(opts.scale)
     args.push('-vf', `scale=-2:'min(ih,${targetH})'`)
   }
-  args.push(...pickVideoCodecArgs(encoders, 'mp4', opts.quality))
+  if (typeof opts.crf === 'number' && Number.isFinite(opts.crf)) {
+    args.push(...pickCompressCrfArgs(encoders, opts.crf))
+  } else {
+    args.push(...pickVideoCodecArgs(encoders, 'mp4', opts.quality))
+  }
+  const lowAudio = typeof opts.crf === 'number' ? opts.crf >= 28 : opts.quality === 'low'
   if (opts.hasAudio) {
-    args.push('-c:a', encoders.has('aac') ? 'aac' : 'copy', '-b:a', opts.quality === 'low' ? '96k' : '128k')
+    args.push('-c:a', encoders.has('aac') ? 'aac' : 'copy', '-b:a', lowAudio ? '96k' : '128k')
   } else {
     args.push('-an')
   }
@@ -337,12 +403,15 @@ export async function buildMuteArgs(opts: {
   inputPath: string
   outputPath: string
   canStreamCopy: boolean
+  outputExt?: string
 }): Promise<string[]> {
+  const ext = (opts.outputExt || 'mp4').toLowerCase()
+  const faststart = ext === 'mp4' || ext === 'mov' ? ['-movflags', '+faststart'] : []
   if (opts.canStreamCopy) {
-    return ['-i', opts.inputPath, '-an', '-c:v', 'copy', '-movflags', '+faststart', opts.outputPath]
+    return ['-i', opts.inputPath, '-an', '-c:v', 'copy', ...faststart, opts.outputPath]
   }
   const encoders = await getAvailableEncoders()
-  return ['-i', opts.inputPath, '-an', ...pickVideoCodecArgs(encoders, 'mp4', 'medium'), '-movflags', '+faststart', opts.outputPath]
+  return ['-i', opts.inputPath, '-an', ...pickVideoCodecArgs(encoders, 'mp4', 'medium'), ...faststart, opts.outputPath]
 }
 
 export async function runFfmpegJob(

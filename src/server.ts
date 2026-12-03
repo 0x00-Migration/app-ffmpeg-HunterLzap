@@ -20,6 +20,7 @@ import {
   DATA_DIR,
   OUTPUTS_DIR,
   UPLOADS_DIR,
+  deleteAllJobs,
   deleteJob,
   deleteMedia,
   getJob,
@@ -332,7 +333,14 @@ async function handleApi(request: Request, url: URL): Promise<Response> {
       body.format === 'webm' || body.format === 'mov' || body.format === 'mkv' || body.format === 'mp4'
         ? body.format
         : 'mp4'
-    const quality = body.quality === 'high' || body.quality === 'low' ? body.quality : 'medium'
+    const quality =
+      body.quality === 'copy'
+        ? 'copy'
+        : body.quality === 'high'
+          ? 'high'
+          : body.quality === 'low' || body.quality === 'small'
+            ? 'low'
+            : 'medium'
 
     const job = await createAndRunJob({
       mediaId: media.id,
@@ -347,7 +355,7 @@ async function handleApi(request: Request, url: URL): Promise<Response> {
   }
 
   if (method === 'POST' && pathname === '/api/jobs/trim') {
-    const body = (await request.json()) as { mediaId?: string; startSec?: number; endSec?: number }
+    const body = (await request.json()) as { mediaId?: string; startSec?: number; endSec?: number; mode?: string; trimMode?: string }
     const media = body.mediaId ? getMedia(body.mediaId) : null
     if (!media) return jsonError('Media file not found', 404)
     if (!media.videoCodec) return jsonError('Selected file has no video stream', 400)
@@ -361,11 +369,12 @@ async function handleApi(request: Request, url: URL): Promise<Response> {
     }
     const clampedEnd = media.duration > 0 ? Math.min(endSec, media.duration) : endSec
     const segDur = clampedEnd - startSec
+    const mode = body.mode === 'fast' || body.trimMode === 'fast' ? 'fast' : 'accurate'
 
     const job = await createAndRunJob({
       mediaId: media.id,
       type: 'trim',
-      params: { startSec, endSec: clampedEnd },
+      params: { startSec, endSec: clampedEnd, mode },
       outputExt: 'mp4',
       targetDurationSec: segDur,
       buildArgs: (outputPath) =>
@@ -375,62 +384,119 @@ async function handleApi(request: Request, url: URL): Promise<Response> {
           startSec,
           endSec: clampedEnd,
           hasAudio: Boolean(media.audioCodec),
+          mode,
         }),
     })
     return Response.json({ ok: true, job })
   }
 
   if (method === 'POST' && pathname === '/api/jobs/extract-audio') {
-    const body = (await request.json()) as { mediaId?: string; bitrateKbps?: number }
+    const body = (await request.json()) as {
+      mediaId?: string
+      bitrateKbps?: number | string
+      sampleRate?: number | string
+      startSec?: number
+      endSec?: number
+    }
     const media = body.mediaId ? getMedia(body.mediaId) : null
     if (!media) return jsonError('Media file not found', 404)
     if (!media.audioCodec) return jsonError('Selected file contains no audio track', 400)
-    const rawBr = Number(body.bitrateKbps)
+    const rawBr = parseInt(String(body.bitrateKbps ?? 192), 10)
     const bitrateKbps: 128 | 192 | 320 = rawBr === 128 || rawBr === 320 ? rawBr : 192
+    const sampleRate: 44100 | 48000 = Number(body.sampleRate) === 48000 ? 48000 : 44100
+    const rawStart = body.startSec !== undefined ? Number(body.startSec) : undefined
+    const rawEnd = body.endSec !== undefined ? Number(body.endSec) : undefined
+    const hasRange =
+      typeof rawStart === 'number' &&
+      typeof rawEnd === 'number' &&
+      Number.isFinite(rawStart) &&
+      Number.isFinite(rawEnd) &&
+      rawStart >= 0 &&
+      rawEnd > rawStart
+    const clampedEnd = hasRange && media.duration > 0 ? Math.min(rawEnd!, media.duration) : rawEnd
+    const targetDur = hasRange && clampedEnd! > rawStart! ? clampedEnd! - rawStart! : media.duration
 
     const job = await createAndRunJob({
       mediaId: media.id,
       type: 'extract_audio',
-      params: { bitrateKbps },
+      params: { bitrateKbps, sampleRate, ...(hasRange ? { startSec: rawStart, endSec: clampedEnd } : {}) },
       outputExt: 'mp3',
-      targetDurationSec: media.duration,
-      buildArgs: (outputPath) => buildExtractAudioArgs({ inputPath: media.path, outputPath, bitrateKbps }),
+      targetDurationSec: targetDur,
+      buildArgs: (outputPath) =>
+        buildExtractAudioArgs({
+          inputPath: media.path,
+          outputPath,
+          bitrateKbps,
+          sampleRate,
+          startSec: hasRange ? rawStart : undefined,
+          endSec: hasRange ? clampedEnd : undefined,
+        }),
     })
     return Response.json({ ok: true, job })
   }
 
   if (method === 'POST' && pathname === '/api/jobs/compress') {
-    const body = (await request.json()) as { mediaId?: string; scale?: string; quality?: string }
+    const body = (await request.json()) as { mediaId?: string; scale?: string; quality?: string; crf?: number }
     const media = body.mediaId ? getMedia(body.mediaId) : null
     if (!media) return jsonError('Media file not found', 404)
     if (!media.videoCodec) return jsonError('Selected file has no video stream', 400)
+    const rawScale = body.scale === 'orig' ? 'original' : body.scale
     const scale =
-      body.scale === '1080' || body.scale === '720' || body.scale === '480' || body.scale === 'original'
-        ? body.scale
+      rawScale === '1080' || rawScale === '720' || rawScale === '480' || rawScale === 'original'
+        ? rawScale
         : '720'
-    const quality = body.quality === 'high' || body.quality === 'low' ? body.quality : 'medium'
+    const quality =
+      body.quality === 'high'
+        ? 'high'
+        : body.quality === 'low' || body.quality === 'small'
+          ? 'low'
+          : 'medium'
+    const rawCrf = body.crf !== undefined ? Number(body.crf) : undefined
+    const crf = typeof rawCrf === 'number' && Number.isFinite(rawCrf) ? Math.max(18, Math.min(32, Math.round(rawCrf))) : undefined
 
     const job = await createAndRunJob({
       mediaId: media.id,
       type: 'compress',
-      params: { scale, quality, originalSize: media.size },
+      params: { scale, quality, ...(crf !== undefined ? { crf } : {}), originalSize: media.size },
       outputExt: 'mp4',
       targetDurationSec: media.duration,
       buildArgs: (outputPath) =>
-        buildCompressArgs({ inputPath: media.path, outputPath, scale, quality, hasAudio: Boolean(media.audioCodec) }),
+        buildCompressArgs({
+          inputPath: media.path,
+          outputPath,
+          scale,
+          quality,
+          crf,
+          hasAudio: Boolean(media.audioCodec),
+        }),
     })
     return Response.json({ ok: true, job })
   }
 
   if (method === 'POST' && pathname === '/api/jobs/gif') {
-    const body = (await request.json()) as { mediaId?: string; startSec?: number; durationSec?: number; fps?: number; width?: number }
+    const body = (await request.json()) as {
+      mediaId?: string
+      startSec?: number
+      endSec?: number
+      durationSec?: number
+      fps?: number
+      width?: number
+    }
     const media = body.mediaId ? getMedia(body.mediaId) : null
     if (!media) return jsonError('Media file not found', 404)
     if (!media.videoCodec) return jsonError('Selected file has no video stream', 400)
     const startSec = Math.max(0, Number(body.startSec || 0))
-    const durationSec = Math.min(15, Math.max(0.5, Number(body.durationSec || 3)))
-    const fps = body.fps === 8 || body.fps === 15 ? body.fps : 10
-    const width = body.width === 320 || body.width === 640 ? body.width : 480
+    const rawDuration =
+      body.durationSec !== undefined
+        ? Number(body.durationSec)
+        : body.endSec !== undefined && Number(body.endSec) > startSec
+          ? Number(body.endSec) - startSec
+          : 3
+    const durationSec = Math.min(30, Math.max(0.5, Number.isFinite(rawDuration) ? rawDuration : 3))
+    const rawFps = Number(body.fps)
+    const fps = rawFps === 8 || rawFps === 10 || rawFps === 15 || rawFps === 24 ? rawFps : 15
+    const rawWidth = Number(body.width)
+    const width = rawWidth === 320 || rawWidth === 480 || rawWidth === 640 || rawWidth === 800 ? rawWidth : 480
 
     const job = await createAndRunJob({
       mediaId: media.id,
@@ -462,19 +528,27 @@ async function handleApi(request: Request, url: URL): Promise<Response> {
   }
 
   if (method === 'POST' && pathname === '/api/jobs/mute') {
-    const body = (await request.json()) as { mediaId?: string }
+    const body = (await request.json()) as { mediaId?: string; format?: string }
     const media = body.mediaId ? getMedia(body.mediaId) : null
     if (!media) return jsonError('Media file not found', 404)
     if (!media.videoCodec) return jsonError('Selected file has no video stream', 400)
-    const canCopy = media.formatName.includes('mp4') || media.formatName.includes('mov') || media.formatName.includes('matroska')
+    const modeFormat = body.format === 'same' ? 'same' : 'mp4'
+    const origExt = path.extname(media.name).slice(1).toLowerCase()
+    const validExt = ['mp4', 'webm', 'mov', 'mkv'].includes(origExt) ? origExt : 'mp4'
+    const outputExt = modeFormat === 'same' ? validExt : 'mp4'
+    const canCopy =
+      modeFormat === 'same' ||
+      media.formatName.includes('mp4') ||
+      media.formatName.includes('mov') ||
+      media.formatName.includes('matroska')
 
     const job = await createAndRunJob({
       mediaId: media.id,
       type: 'mute',
-      params: {},
-      outputExt: 'mp4',
+      params: { format: modeFormat },
+      outputExt,
       targetDurationSec: media.duration,
-      buildArgs: (outputPath) => buildMuteArgs({ inputPath: media.path, outputPath, canStreamCopy: canCopy }),
+      buildArgs: (outputPath) => buildMuteArgs({ inputPath: media.path, outputPath, canStreamCopy: canCopy, outputExt }),
     })
     return Response.json({ ok: true, job })
   }
@@ -536,6 +610,15 @@ async function handleApi(request: Request, url: URL): Promise<Response> {
         Connection: 'keep-alive',
       },
     })
+  }
+
+  if (method === 'DELETE' && pathname === '/api/jobs') {
+    for (const job of listJobs()) {
+      if (job.status === 'running') cancelFfmpegJob(job.id)
+      safeUnlinkInDataDir(job.outputPath)
+    }
+    deleteAllJobs()
+    return Response.json({ ok: true })
   }
 
   const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/)
