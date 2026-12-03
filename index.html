@@ -1,22 +1,295 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>My App</title>
-    <style>
-      :root { color-scheme: light dark }
-      body { margin: 0; padding: 32px; font: 15px/1.5 system-ui, sans-serif; color: #1f1d26; background: #f6f5fa }
-      h1 { margin: 0 0 8px; font-size: 22px }
-      @media (prefers-color-scheme: dark) {
-        body { color: #e8e6f0; background: #1f1d26 }
-      }
-    </style>
+    <title>FFmpeg</title>
+    <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
-    <h1>My App</h1>
-    <p data-i18n="intro"></p>
-    <p id="status"></p>
+    <div class="app-shell">
+      <header class="topbar">
+        <h1 class="app-title">FFmpeg</h1>
+        <div class="topbar-actions">
+          <button id="btn-open-settings" type="button" class="btn btn-secondary" data-i18n="settingsBtn">默认设置</button>
+          <button id="btn-pick-file" type="button" class="btn btn-primary" data-i18n="pickFileBtn">选择视频文件</button>
+          <input id="file-input" type="file" accept="video/*,audio/*" hidden aria-label="选择视频文件" />
+        </div>
+      </header>
+
+      <main class="workspace">
+        <!-- 媒体信息与选择区 -->
+        <section id="media-section" class="panel" aria-label="当前媒体">
+          <div id="empty-dropzone" class="dropzone" tabindex="0" role="region" aria-label="拖放或选择视频文件">
+            <p class="dropzone-title" data-i18n="dropTitle">拖放视频文件到此处，或点击上方按钮选择</p>
+            <button id="btn-pick-empty" type="button" class="btn btn-primary" data-i18n="pickFileBtn">选择视频文件</button>
+          </div>
+
+          <div id="media-loaded" class="media-loaded hidden">
+            <div class="media-header">
+              <div class="media-select-wrap">
+                <label for="media-select" class="sr-only" data-i18n="selectMediaLabel">选择已导入视频</label>
+                <select id="media-select" aria-label="选择已导入视频"></select>
+              </div>
+              <button id="btn-delete-media" type="button" class="btn btn-danger-ghost" data-i18n="deleteMediaBtn">移除文件</button>
+            </div>
+
+            <dl class="meta-grid" aria-label="媒体信息">
+              <div class="meta-item">
+                <dt data-i18n="metaDuration">时长</dt>
+                <dd id="meta-duration">-</dd>
+              </div>
+              <div class="meta-item">
+                <dt data-i18n="metaResolution">分辨率</dt>
+                <dd id="meta-resolution">-</dd>
+              </div>
+              <div class="meta-item">
+                <dt data-i18n="metaVideoCodec">视频编码</dt>
+                <dd id="meta-video-codec">-</dd>
+              </div>
+              <div class="meta-item">
+                <dt data-i18n="metaAudioCodec">音频编码</dt>
+                <dd id="meta-audio-codec">-</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+
+        <!-- 处理功能区与结果区 -->
+        <div class="split-grid">
+          <section class="panel" aria-label="处理工具">
+            <div class="tablist" role="tablist" aria-label="功能切换">
+              <button type="button" role="tab" id="tab-transcode" aria-selected="true" aria-controls="panel-transcode" data-tab="transcode" data-i18n="tabTranscode">格式转换</button>
+              <button type="button" role="tab" id="tab-trim" aria-selected="false" aria-controls="panel-trim" data-tab="trim" data-i18n="tabTrim">视频剪切</button>
+              <button type="button" role="tab" id="tab-audio" aria-selected="false" aria-controls="panel-audio" data-tab="audio" data-i18n="tabAudio">提取 MP3</button>
+              <button type="button" role="tab" id="tab-compress" aria-selected="false" aria-controls="panel-compress" data-tab="compress" data-i18n="tabCompress">压缩缩放</button>
+              <button type="button" role="tab" id="tab-gif" aria-selected="false" aria-controls="panel-gif" data-tab="gif" data-i18n="tabGif">GIF 与截图</button>
+              <button type="button" role="tab" id="tab-mute" aria-selected="false" aria-controls="panel-mute" data-tab="mute" data-i18n="tabMute">去除音轨</button>
+            </div>
+
+            <!-- 1. 格式转换 -->
+            <form id="panel-transcode" class="tabpanel" role="tabpanel" aria-labelledby="tab-transcode">
+              <div class="field-row">
+                <label for="transcode-format" data-i18n="targetFormat">目标格式</label>
+                <select id="transcode-format">
+                  <option value="mp4">MP4</option>
+                  <option value="webm">WebM</option>
+                  <option value="mov">MOV</option>
+                  <option value="mkv">MKV</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="transcode-quality" data-i18n="qualityLabel">画质预设</label>
+                <select id="transcode-quality">
+                  <option value="high" data-i18n="qualityHigh">高画质</option>
+                  <option value="medium" data-i18n="qualityMedium">均衡</option>
+                  <option value="low" data-i18n="qualityLow">高压缩</option>
+                </select>
+              </div>
+              <button id="btn-run-transcode" type="submit" class="btn btn-primary btn-block" data-i18n="startTranscode">开始转换</button>
+            </form>
+
+            <!-- 2. 视频剪切 -->
+            <form id="panel-trim" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-trim">
+              <div class="field-two">
+                <div class="field-row">
+                  <label for="trim-start" data-i18n="startSecLabel">开始时间（秒）</label>
+                  <input id="trim-start" type="number" min="0" step="0.1" value="0" />
+                </div>
+                <div class="field-row">
+                  <label for="trim-end" data-i18n="endSecLabel">结束时间（秒）</label>
+                  <input id="trim-end" type="number" min="0.1" step="0.1" value="5" />
+                </div>
+              </div>
+              <button id="btn-run-trim" type="submit" class="btn btn-primary btn-block" data-i18n="startTrim">开始剪切</button>
+            </form>
+
+            <!-- 3. 提取 MP3 -->
+            <form id="panel-audio" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-audio">
+              <div class="field-row">
+                <label for="audio-bitrate" data-i18n="bitrateLabel">音频比特率</label>
+                <select id="audio-bitrate">
+                  <option value="128">128 kbps</option>
+                  <option value="192">192 kbps</option>
+                  <option value="320">320 kbps</option>
+                </select>
+              </div>
+              <button id="btn-run-audio" type="submit" class="btn btn-primary btn-block" data-i18n="startAudio">提取 MP3</button>
+            </form>
+
+            <!-- 4. 压缩缩放 -->
+            <form id="panel-compress" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-compress">
+              <div class="field-row">
+                <label for="compress-scale" data-i18n="scaleLabel">目标分辨率</label>
+                <select id="compress-scale">
+                  <option value="original" data-i18n="scaleOriginal">保持原分辨率</option>
+                  <option value="1080">1080p</option>
+                  <option value="720">720p</option>
+                  <option value="480">480p</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="compress-quality" data-i18n="qualityLabel">画质预设</label>
+                <select id="compress-quality">
+                  <option value="high" data-i18n="qualityHigh">高画质</option>
+                  <option value="medium" data-i18n="qualityMedium">均衡</option>
+                  <option value="low" data-i18n="qualityLow">高压缩</option>
+                </select>
+              </div>
+              <button id="btn-run-compress" type="submit" class="btn btn-primary btn-block" data-i18n="startCompress">开始压缩</button>
+            </form>
+
+            <!-- 5. GIF 与封面截图 -->
+            <form id="panel-gif" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-gif">
+              <div class="field-row">
+                <label for="gif-mode" data-i18n="outputModeLabel">输出类型</label>
+                <select id="gif-mode">
+                  <option value="gif" data-i18n="modeGif">动图 GIF</option>
+                  <option value="snapshot" data-i18n="modeSnapshot">封面截图 PNG</option>
+                </select>
+              </div>
+              <div id="gif-options" class="field-two">
+                <div class="field-row">
+                  <label for="gif-start" data-i18n="startSecLabel">开始时间（秒）</label>
+                  <input id="gif-start" type="number" min="0" step="0.1" value="0" />
+                </div>
+                <div class="field-row">
+                  <label for="gif-duration" data-i18n="gifDurationLabel">时长（秒）</label>
+                  <input id="gif-duration" type="number" min="0.5" max="15" step="0.5" value="3" />
+                </div>
+                <div class="field-row">
+                  <label for="gif-fps" data-i18n="gifFpsLabel">帧率</label>
+                  <select id="gif-fps">
+                    <option value="8">8 fps</option>
+                    <option value="10" selected>10 fps</option>
+                    <option value="15">15 fps</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label for="gif-width" data-i18n="gifWidthLabel">宽度</label>
+                  <select id="gif-width">
+                    <option value="320">320 px</option>
+                    <option value="480" selected>480 px</option>
+                    <option value="640">640 px</option>
+                  </select>
+                </div>
+              </div>
+              <div id="snapshot-options" class="field-row hidden">
+                <label for="snapshot-time" data-i18n="snapshotTimeLabel">截图时间点（秒）</label>
+                <input id="snapshot-time" type="number" min="0" step="0.1" value="0" />
+              </div>
+              <button id="btn-run-gif" type="submit" class="btn btn-primary btn-block" data-i18n="startGenerate">开始生成</button>
+            </form>
+
+            <!-- 6. 去除音轨 -->
+            <form id="panel-mute" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-mute">
+              <button id="btn-run-mute" type="submit" class="btn btn-primary btn-block" data-i18n="startMute">移除音轨</button>
+            </form>
+          </section>
+
+          <!-- 进度、播放与历史产物 -->
+          <section class="panel result-panel" aria-label="任务进度与输出播放">
+            <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+            <div id="progress-box" class="progress-box hidden">
+              <div class="progress-top">
+                <span id="progress-label">处理中 0%</span>
+                <button id="btn-cancel-job" type="button" class="btn btn-secondary btn-sm" data-i18n="cancelBtn">取消任务</button>
+              </div>
+              <div
+                id="progress-bar"
+                class="progress-track"
+                role="progressbar"
+                aria-label="处理进度"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <div id="progress-fill" class="progress-fill"></div>
+              </div>
+            </div>
+
+            <div id="player-box" class="player-box hidden">
+              <div id="player-stage" class="player-stage"></div>
+              <div class="player-meta">
+                <span id="player-filename" class="player-filename"></span>
+                <span id="player-filesize" class="player-filesize"></span>
+              </div>
+              <div class="player-actions">
+                <a id="btn-download-output" class="btn btn-secondary" download data-i18n="downloadBtn">下载文件</a>
+                <button id="btn-reuse-output" type="button" class="btn btn-primary hidden" data-i18n="reuseBtn">作为新视频继续处理</button>
+              </div>
+            </div>
+
+            <div id="empty-result" class="empty-result" data-i18n="noOutputYet">选择视频并开始任务后，可在此实时查看进度并播放结果</div>
+
+            <div id="history-section" class="history-section hidden">
+              <h2 class="section-subtitle" data-i18n="historyTitle">历史产物</h2>
+              <ul id="history-list" class="history-list" aria-label="历史产物列表"></ul>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <!-- 页内默认设置对话框 -->
+    <div id="dialog-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dialog-settings-title">
+      <form id="settings-form" class="modal-card">
+        <h2 id="dialog-settings-title" data-i18n="settingsTitle">默认设置</h2>
+        <div class="field-row">
+          <label for="setting-format" data-i18n="defaultFormatLabel">默认输出格式</label>
+          <select id="setting-format">
+            <option value="mp4">MP4</option>
+            <option value="webm">WebM</option>
+            <option value="mov">MOV</option>
+            <option value="mkv">MKV</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label for="setting-quality" data-i18n="defaultQualityLabel">默认画质</label>
+          <select id="setting-quality">
+            <option value="high" data-i18n="qualityHigh">高画质</option>
+            <option value="medium" data-i18n="qualityMedium">均衡</option>
+            <option value="low" data-i18n="qualityLow">高压缩</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label for="setting-bitrate" data-i18n="defaultBitrateLabel">默认 MP3 比特率</label>
+          <select id="setting-bitrate">
+            <option value="128">128 kbps</option>
+            <option value="192">192 kbps</option>
+            <option value="320">320 kbps</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label for="setting-scale" data-i18n="defaultScaleLabel">默认缩放分辨率</label>
+          <select id="setting-scale">
+            <option value="original" data-i18n="scaleOriginal">保持原分辨率</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+          </select>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-close-settings" type="button" class="btn btn-secondary" data-i18n="cancelBtn">取消</button>
+          <button id="btn-save-settings" type="submit" class="btn btn-primary" data-i18n="saveBtn">保存设置</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- 页内删除确认对话框 -->
+    <div id="dialog-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dialog-confirm-title">
+      <div class="modal-card">
+        <h2 id="dialog-confirm-title" data-i18n="confirmDeleteTitle">确认删除</h2>
+        <p id="dialog-confirm-message" class="modal-message"></p>
+        <div class="modal-actions">
+          <button id="btn-confirm-cancel" type="button" class="btn btn-secondary" data-i18n="cancelBtn">取消</button>
+          <button id="btn-confirm-ok" type="button" class="btn btn-danger" data-i18n="confirmBtn">删除</button>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

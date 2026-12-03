@@ -1,27 +1,144 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
   "type": "app",
-  "id": "my-app",
-  "label": "My App",
-  // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
-  // copied into the package at build time.
-  "icon": "application-x-executable",
+  "id": "ffmpeg",
+  "label": "FFmpeg",
+  "icon": "video-x-generic",
   "entry": "index.html",
-  // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
-  // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
-  // "fs": { "roots": ["documents"] }
-  // (desktop, documents, downloads, music, pictures, videos).
+  "size": [1080, 760],
   "capabilities": {},
-  // optional: capabilities the app can run without; they are not imported statically but taken with
-  // await import('acde:<name>'), which rejects where the platform lacks them.
   "optional": [],
-  // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
   "services": [],
-  // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
-  // schemes: the URL schemes whose links it opens (lower case, without the colon).
   "requests": [],
-  "schemes": []
+  "schemes": [],
+  "actions": [
+    {
+      "name": "probe_media",
+      "description": "Read duration, resolution, video codec, audio codec, and bitrate of an imported media file (or the currently selected video when mediaId is omitted).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string",
+            "description": "Optional imported media ID. Defaults to the currently selected media file."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": { "type": "string" },
+          "name": { "type": "string" },
+          "duration": { "type": "number" },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" },
+          "videoCodec": { "type": "string" },
+          "audioCodec": { "type": "string" },
+          "formatName": { "type": "string" }
+        }
+      },
+      "annotations": {
+        "readOnly": true,
+        "toolRisk": "readOnly"
+      }
+    },
+    {
+      "name": "transcode_video",
+      "description": "Transcode an imported video into a target format (mp4, webm, mov, mkv) with quality preset (high, medium, low) and wait until completion.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string",
+            "description": "Optional imported media ID. Defaults to the currently selected media file."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["mp4", "webm", "mov", "mkv"],
+            "description": "Target container format."
+          },
+          "quality": {
+            "type": "string",
+            "enum": ["high", "medium", "low"],
+            "description": "Encoding quality preset."
+          }
+        },
+        "required": ["format"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" },
+          "outputMime": { "type": "string" }
+        }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "trim_video",
+      "description": "Trim a segment from an imported video by start and end timestamps in seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string",
+            "description": "Optional imported media ID. Defaults to the currently selected media file."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Start time in seconds."
+          },
+          "endSec": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "End time in seconds (must be greater than startSec)."
+          }
+        },
+        "required": ["startSec", "endSec"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" }
+        }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "extract_mp3",
+      "description": "Extract the audio track from an imported video and save it as an MP3 file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string",
+            "description": "Optional imported media ID. Defaults to the currently selected media file."
+          },
+          "bitrateKbps": {
+            "type": "integer",
+            "enum": [128, 192, 320],
+            "description": "Target MP3 bitrate in kbps."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" }
+        }
+      },
+      "longRunning": true
+    }
+  ],
+  "backend": {
+    "entry": "src/server.ts",
+    "port": 38421
+  }
 }
