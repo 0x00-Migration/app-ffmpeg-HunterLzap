@@ -35,23 +35,28 @@ async function waitForJobCompletion(jobId, call, onJobUpdate) {
         } else if (job.status === 'done') {
           if (!settled) {
             settled = true
-            cleanup()
             resolve(job)
           }
         } else if (job.status === 'failed' || job.status === 'cancelled') {
           if (!settled) {
             settled = true
-            cleanup()
             reject(new Error(job.error || `Job ${job.status}`))
           }
         }
+        // Terminal: do NOT close here. The server sends this final event then ends
+        // the response, so the SSE request completes normally (200); onerror closes
+        // the stream afterwards to prevent reconnection.
       } catch {}
     }
 
     es.onerror = () => {
+      // Fires once the server has ended the stream (or on a real drop). Close here
+      // so a normally-completed SSE request is not turned into an aborted one.
+      try {
+        es.close()
+      } catch {}
       if (!settled) {
         settled = true
-        cleanup()
         reject(new Error('Lost progress stream'))
       }
     }

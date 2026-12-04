@@ -1,0 +1,134 @@
+name: Linux binary smoke
+
+# Independent smoke test: proves the bundled Linux x86-64 ffmpeg/ffprobe in
+# public/bin/linux-x64 actually execute and can run the app's real operations.
+# This deliberately does NOT touch check.yml (the release gate) or app code.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BIN: ${{ github.workspace }}/public/bin/linux-x64/bin
+      LD_LIBRARY_PATH: ${{ github.workspace }}/public/bin/linux-x64/lib
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify bundled ELF and print versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "== file =="
+          file "$BIN/ffmpeg" "$BIN/ffprobe"
+          echo "== ffmpeg -version =="
+          "$BIN/ffmpeg" -hide_banner -version
+          echo "== ffprobe -version =="
+          "$BIN/ffprobe" -hide_banner -version
+
+      - name: Print encoder availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          have() { "$BIN/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -qE "(^|[[:space:]])$1([[:space:]]|$)"; }
+          echo "== encoder availability (bundled build) =="
+          for e in libopenh264 libx264 mpeg4 aac libmp3lame mp3 libvpx libvpx-vp9 libopus; do
+            if have "$e"; then echo "  $e: YES"; else echo "  $e: no"; fi
+          done
+
+      - name: Run real operations and validate every artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          have() { "$BIN/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -qE "(^|[[:space:]])$1([[:space:]]|$)"; }
+
+          # --- Required capability guards: fail loudly on a real packaging defect ---
+          have mpeg4 || { echo "::error::bundled ffmpeg lacks native mpeg4 encoder"; exit 1; }
+          have aac   || { echo "::error::bundled ffmpeg lacks native aac encoder"; exit 1; }
+          if ! have libopenh264 && ! have libx264; then
+            echo "::error::bundled ffmpeg has NO H.264 encoder (libopenh264/libx264)"; exit 1
+          fi
+          if ! have libmp3lame && ! have mp3; then
+            echo "::error::bundled ffmpeg has NO MP3 encoder (libmp3lame/mp3)"; exit 1
+          fi
+
+          # Video encoder preference mirrors src/ffmpeg.ts: libopenh264 > libx264 > mpeg4
+          if   have libopenh264; then VENC=libopenh264
+          elif have libx264;     then VENC=libx264
+          else                        VENC=mpeg4
+          fi
+          # Audio encoder preference mirrors src/ffmpeg.ts extract: libmp3lame > mp3
+          if have libmp3lame; then AENC=libmp3lame; else AENC=mp3; fi
+          echo "chosen video encoder: $VENC ; chosen mp3 encoder: $AENC"
+
+          WORK=/tmp/smoke
+          rm -rf "$WORK"; mkdir -p "$WORK"
+
+          # 2) Base sample: native LGPL mpeg4+aac, 3s 1280x720
+          "$BIN/ffmpeg" -y -hide_banner -loglevel warning \
+            -f lavfi -i "testsrc=size=1280x720:rate=30:duration=3" \
+            -f lavfi -i "sine=frequency=440:duration=3" \
+            -c:v mpeg4 -q:v 3 -c:a aac -b:a 128k -movflags +faststart "$WORK/sample.mp4"
+          "$BIN/ffprobe" -v error -select_streams v:0 \
+            -show_entries stream=codec_name,width,height -show_entries format=duration \
+            -of default=noprint_wrappers=1 "$WORK/sample.mp4"
+          dur=$("$BIN/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$WORK/sample.mp4")
+          dims=$("$BIN/ffprobe" -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$WORK/sample.mp4")
+          awk "BEGIN{exit !($dur>=2.5 && $dur<=3.5)}" || { echo "::error::sample duration out of range ($dur)"; exit 1; }
+          [ "$dims" = "1280x720" ] || { echo "::error::sample resolution not 1280x720 ($dims)"; exit 1; }
+
+          # 3a) Transcode (app-style H.264 path)
+          "$BIN/ffmpeg" -y -hide_banner -loglevel warning -i "$WORK/sample.mp4" \
+            -c:v "$VENC" -b:v 2000k -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$WORK/transcoded.mp4"
+          "$BIN/ffprobe" -v error -show_entries format=duration,size -of default=nw=1 "$WORK/transcoded.mp4"
+          [ -s "$WORK/transcoded.mp4" ] || { echo "::error::transcoded.mp4 empty"; exit 1; }
+
+          # 3b) Trim by time (0.5s -> 2.5s => ~2.0s)
+          "$BIN/ffmpeg" -y -hide_banner -loglevel warning -ss 0.5 -to 2.5 -i "$WORK/sample.mp4" \
+            -c:v "$VENC" -b:v 2000k -pix_fmt yuv420p -c:a aac -movflags +faststart "$WORK/trimmed.mp4"
+          tdur=$("$BIN/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$WORK/trimmed.mp4")
+          awk "BEGIN{exit !($tdur>=1.5 && $tdur<=2.5)}" || { echo "::error::trimmed duration out of range ($tdur)"; exit 1; }
+
+          # 3c) Extract MP3
+          "$BIN/ffmpeg" -y -hide_banner -loglevel warning -i "$WORK/sample.mp4" \
+            -vn -c:a "$AENC" -b:a 192k -ar 44100 "$WORK/audio.mp3"
+          acodec=$("$BIN/ffprobe" -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$WORK/audio.mp3")
+          [ "$acodec" = "mp3" ] || { echo "::error::extracted audio not mp3 ($acodec)"; exit 1; }
+
+          # 3d) GIF via palettegen/paletteuse filter chain
+          "$BIN/ffmpeg" -y -hide_banner -loglevel warning -ss 0 -t 2 -i "$WORK/sample.mp4" \
+            -vf "fps=10,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse" \
+            -loop 0 "$WORK/out.gif"
+          file "$WORK/out.gif" | grep -qi "GIF image data" || { echo "::error::out.gif not a GIF"; exit 1; }
+
+          # 3e) PNG snapshot
+          "$BIN/ffmpeg" -y -hide_banner -loglevel warning -ss 1 -i "$WORK/sample.mp4" -frames:v 1 "$WORK/frame.png"
+          file "$WORK/frame.png" | grep -qi "PNG image data" || { echo "::error::frame.png not a PNG"; exit 1; }
+          pdims=$("$BIN/ffprobe" -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$WORK/frame.png")
+          echo "frame.png dims: $pdims"
+
+          echo "== artifact sizes =="
+          ls -la "$WORK"
+          echo "SMOKE OK: bundled Linux ffmpeg/ffprobe executed and produced all artifacts"
+
+      - name: Upload smoke artifacts (evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-binary-smoke-${{ github.sha }}
+          path: |
+            /tmp/smoke/sample.mp4
+            /tmp/smoke/transcoded.mp4
+            /tmp/smoke/trimmed.mp4
+            /tmp/smoke/audio.mp3
+            /tmp/smoke/out.gif
+            /tmp/smoke/frame.png
+          retention-days: 3
+          if-no-files-found: warn

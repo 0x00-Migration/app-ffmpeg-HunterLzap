@@ -661,14 +661,18 @@ function followJobEvents(job) {
   const es = new EventSource(`/api/jobs/${encodeURIComponent(job.id)}/events`)
   activeEventSource = es
 
+  let finished = false
+
   es.onmessage = async (event) => {
     try {
       const updated = JSON.parse(event.data)
       if (updated.status === 'running') {
         setProgressUI(updated.progress || 0)
       } else {
-        es.close()
-        activeEventSource = null
+        // Terminal: do NOT close here. The server sends this final event then ends
+        // the response, so the SSE request completes as a normal 200 instead of
+        // being recorded as aborted; onerror then closes to stop reconnection.
+        finished = true
         resetProgressUI()
         await refreshState()
 
@@ -687,7 +691,7 @@ function followJobEvents(job) {
     if (activeEventSource === es) {
       es.close()
       activeEventSource = null
-      resetProgressUI()
+      if (!finished) resetProgressUI()
     }
   }
 }

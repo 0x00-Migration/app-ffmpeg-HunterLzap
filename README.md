@@ -13,7 +13,7 @@
 - **上游源码零修改**（见 `patches/README.md`），仅通过新增编译脚本与全栈适配层迁移至 Dopame OS：
   - `scripts/build-ffmpeg-linux-x64.sh`：以严格纯 LGPL-2.1 参数（`--disable-gpl --disable-nonfree --disable-version3`）在 Linux x86_64 环境下构建精简共享版 `ffmpeg` 与 `ffprobe`，并重写 `$ORIGIN` RPATH 实现零宿主机库依赖。
   - `src/store.ts`：使用 `bun:sqlite`（WAL 模式）将默认设置、媒体元数据与历史产物全部持久化至 `$ACDE_APP_DATA/app.db`，上传和产物写入 `$ACDE_APP_DATA/uploads` 与 `$ACDE_APP_DATA/outputs`。
-  - `src/ffmpeg.ts`：Linux 下强制使用随包 `public/bin/linux-x64/` 并注入 `LD_LIBRARY_PATH`；封装 `ffprobe` 元数据解析、`ffmpeg -progress pipe:1` 实时进度解析、子进程取消与退出清理，支持极速无损 `copy`、关键帧极速拷贝剪切、MP3 采样率（48kHz / 44.1kHz）、CRF 18–32 压缩缩放、调色板 GIF 与 PNG 截图、保留原容器静音。
+  - `src/ffmpeg.ts`：Linux 下按落盘位置解析随包二进制（开发态 `public/bin/linux-x64/`、打包态 `web/bin/linux-x64/`）并注入 `LD_LIBRARY_PATH`；封装 `ffprobe` 元数据解析、`ffmpeg -progress pipe:1` 实时进度解析、子进程取消与退出清理，支持极速无损 `copy`、关键帧极速拷贝剪切、MP3 采样率（48kHz / 44.1kHz）、CRF 18–32 压缩缩放、调色板 GIF 与 PNG 截图、保留原容器静音。
   - `src/server.ts`：纯 Bun 后端服务，提供媒体流式上传、任务执行、SSE 进度推送、历史清理与支持 `HTTP Range 206` 的音视频流式播放与下载接口。
   - `index.html`、`src/styles.css`、`src/main.js`：零外部 CDN、内联 SVG 图标的极简编辑风双栏桌面工作台（包含源视频播放器、带波形与可拖拽入/出点手柄的时间轴、磨砂页内对话框「默认设置」「实时命令」「确认删除」及全部按钮/表单无障碍语义）。
   - `acde.config.jsonc` & `src/actions.js`：声明应用配置与 4 条核心 `actions` 处理器。

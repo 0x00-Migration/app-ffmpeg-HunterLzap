@@ -35,9 +35,15 @@ export function resolveBinaries(): BinaryPaths {
 
   if (process.platform === 'linux') {
     const candidates = [
+      // Packaged (acdev build/install): backend entry runs at <pkg>/backend/src/server.js,
+      // the bundled web assets (incl. public/) land at <pkg>/web/bin/linux-x64.
+      path.resolve(import.meta.dir, '../../web/bin/linux-x64'),
+      // Dev on Linux: backend entry runs from project src/, binaries live in project public/.
+      path.resolve(import.meta.dir, '../public/bin/linux-x64'),
+      path.resolve(import.meta.dir, '../../public/bin/linux-x64'),
+      // Legacy/alternate layouts kept as fallbacks.
       path.resolve(import.meta.dir, '../web/bin/linux-x64'),
       path.resolve(import.meta.dir, './web/bin/linux-x64'),
-      path.resolve(import.meta.dir, '../public/bin/linux-x64'),
       path.resolve(import.meta.dir, '../vendor/ffmpeg-linux-x64'),
     ]
     for (const root of candidates) {
