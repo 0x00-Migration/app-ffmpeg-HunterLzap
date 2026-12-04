@@ -135,6 +135,213 @@
         }
       },
       "longRunning": true
+    },
+    {
+      "name": "compress_video",
+      "description": "Compress and scale an imported video to a target resolution with a CRF (18-32) or quality preset, wait for completion, and return the output file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": { "type": "string", "description": "Optional imported media ID. Defaults to the currently selected media file." },
+          "scale": { "type": "string", "enum": ["orig", "1080", "720", "480"], "description": "Target resolution; orig keeps the original height (default 720)." },
+          "crf": { "type": "integer", "minimum": 18, "maximum": 32, "description": "Optional CRF 18-32 (lower is higher quality); overrides quality when set." },
+          "quality": { "type": "string", "enum": ["high", "medium", "low"], "description": "Quality preset used when crf is omitted." }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" },
+          "outputMime": { "type": "string" }
+        }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "extract_frame",
+      "description": "Extract a single frame at the given time as a PNG image from an imported video.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": { "type": "string", "description": "Optional imported media ID. Defaults to the currently selected media file." },
+          "timeSec": { "type": "number", "minimum": 0, "description": "Time in seconds of the frame to capture (default 0)." }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" },
+          "outputMime": { "type": "string" }
+        }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "make_gif",
+      "description": "Render a palette-optimized GIF from a time range of an imported video.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": { "type": "string", "description": "Optional imported media ID. Defaults to the currently selected media file." },
+          "startSec": { "type": "number", "minimum": 0, "description": "Start time in seconds (default 0)." },
+          "durationSec": { "type": "number", "minimum": 0.5, "maximum": 30, "description": "Clip duration in seconds (default 3)." },
+          "fps": { "type": "integer", "enum": [8, 10, 15, 24], "description": "Frames per second (default 15)." },
+          "width": { "type": "integer", "enum": [320, 480, 640, 800], "description": "Output width in pixels (default 480)." }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" },
+          "outputMime": { "type": "string" }
+        }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "mute_video",
+      "description": "Remove the audio track from an imported video, keeping the original container (fast stream copy when possible) or repackaging into MP4.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaId": { "type": "string", "description": "Optional imported media ID. Defaults to the currently selected media file." },
+          "outputExt": { "type": "string", "enum": ["same", "mp4"], "description": "same keeps the source container; mp4 repackages to MP4 (default mp4)." },
+          "canStreamCopy": { "type": "boolean", "description": "Advisory: prefer stream copy when the container allows it. The server still verifies container compatibility." }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "outputName": { "type": "string" },
+          "outputSize": { "type": "integer" },
+          "outputMime": { "type": "string" }
+        }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "list_history",
+      "description": "List all history artifacts (completed and other jobs) with their names, sizes, types and status.",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": { "type": "integer" },
+          "jobs": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "annotations": { "readOnly": true, "toolRisk": "readOnly" }
+    },
+    {
+      "name": "delete_artifact",
+      "description": "Delete one history artifact by its job id or output name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifactId": { "type": "string", "description": "Job id of the artifact to delete." },
+          "name": { "type": "string", "description": "Output file name of the artifact to delete." }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "deleted": { "type": "boolean" },
+          "id": { "type": "string" },
+          "outputName": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "clear_history",
+      "description": "Delete all history artifacts and their output files.",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "cleared": { "type": "integer" } }
+      }
+    },
+    {
+      "name": "get_settings",
+      "description": "Read the app's default settings (format, quality, audio bitrate, scale, last selected media).",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "defaultFormat": { "type": "string" },
+          "defaultQuality": { "type": "string" },
+          "defaultAudioBitrate": { "type": "integer" },
+          "defaultScale": { "type": "string" },
+          "lastSelectedMediaId": { "type": "string" }
+        }
+      },
+      "annotations": { "readOnly": true, "toolRisk": "readOnly" }
+    },
+    {
+      "name": "set_settings",
+      "description": "Update the default output format and/or quality preset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "defaultFormat": { "type": "string", "enum": ["mp4", "webm", "mov", "mkv"] },
+          "defaultQuality": { "type": "string", "enum": ["high", "medium", "low"] }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "defaultFormat": { "type": "string" },
+          "defaultQuality": { "type": "string" },
+          "defaultAudioBitrate": { "type": "integer" },
+          "defaultScale": { "type": "string" },
+          "lastSelectedMediaId": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "cancel_job",
+      "description": "Cancel a running job by its job id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string", "description": "The job id to cancel." }
+        },
+        "required": ["jobId"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "cancelled": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "batch_transcode",
+      "description": "Transcode several imported media files in sequence to one format/quality and return each output.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mediaIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Media ids to transcode, processed in order." },
+          "format": { "type": "string", "enum": ["mp4", "webm", "mov", "mkv"], "description": "Target container format." },
+          "quality": { "type": "string", "enum": ["high", "medium", "low"], "description": "Encoding quality preset (default medium)." }
+        },
+        "required": ["mediaIds", "format"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": { "type": "integer" },
+          "results": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "longRunning": true
     }
   ],
   "backend": {

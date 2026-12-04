@@ -1418,3 +1418,42 @@ input[type="range"].ed-range::-moz-range-thumb {
     max-height: none;
   }
 }
+
+/* ── Batch Transcode Queue ── */
+.batch-section { padding: 16px 24px; border-bottom: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 12px; }
+.batch-header { display: flex; align-items: center; justify-content: space-between; }
+.batch-title { font-size: 13px; font-weight: 600; color: var(--ink); letter-spacing: 0.02em; }
+.batch-toggle { background: none; border: none; color: var(--olive); font-size: 12px; cursor: pointer; padding: 2px 4px; }
+.batch-body { display: flex; flex-direction: column; gap: 12px; }
+.batch-media-head { display: flex; align-items: center; justify-content: space-between; }
+.batch-media-label { font-size: 12px; color: var(--muted); }
+.batch-media-actions { display: flex; gap: 8px; }
+.batch-mini-btn { background: none; border: 1px solid var(--hairline); border-radius: 6px; font-size: 11px; color: var(--muted); padding: 2px 8px; cursor: pointer; }
+.batch-mini-btn:hover { border-color: var(--hairline-hover); color: var(--ink); }
+.batch-media-list { max-height: 132px; overflow-y: auto; border: 1px solid var(--hairline); border-radius: 8px; background: var(--canvas); }
+.batch-media-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 12px; color: var(--ink); cursor: pointer; border-bottom: 1px solid var(--hairline); }
+.batch-media-item:last-child { border-bottom: none; }
+.batch-media-item input { accent-color: var(--olive); }
+.batch-media-item .bm-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-media-item .bm-meta { color: var(--subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
+.batch-empty { padding: 10px; font-size: 12px; color: var(--subtle); }
+.batch-target { gap: 12px; }
+.batch-actions { display: flex; gap: 8px; }
+.btn-batch-start { flex: 1 1 auto; background: var(--ink); color: #fff; border: none; border-radius: 8px; padding: 9px 12px; font-size: 12.5px; cursor: pointer; }
+.btn-batch-start:hover:not(:disabled) { background: var(--ink-hover); }
+.btn-batch-start:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-batch-cancel { flex: 1 1 auto; background: var(--rose-bg); color: var(--rose); border: 1px solid var(--rose); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; cursor: pointer; }
+.batch-queue { display: flex; flex-direction: column; gap: 8px; }
+.batch-queue:empty { display: none; }
+.batch-item { border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 10px; background: var(--paper); }
+.batch-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.batch-item-name { font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.batch-item-status { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.batch-item-status.is-done { color: var(--olive); }
+.batch-item-status.is-failed { color: var(--rose); }
+.batch-item-status.is-cancelled { color: var(--subtle); }
+.batch-progress { margin-top: 6px; height: 6px; border-radius: 3px; background: var(--wash); overflow: hidden; }
+.batch-progress-fill { height: 100%; background: var(--olive); width: 0%; transition: width 0.15s linear; }
+.batch-item-actions { display: flex; gap: 12px; margin-top: 6px; }
+.batch-item-actions a, .batch-item-actions button { font-size: 11px; color: var(--olive); background: none; border: none; cursor: pointer; padding: 0; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+.batch-item-meta { font-size: 11px; color: var(--subtle); margin-top: 4px; }

@@ -338,6 +338,48 @@
         </button>
       </div>
 
+      <!-- Batch Transcode Queue -->
+      <section id="batchSection" class="batch-section hidden" aria-label="批量转码">
+        <div class="batch-header">
+          <span class="batch-title">批量转码</span>
+          <button id="btnBatchToggle" type="button" class="batch-toggle" aria-expanded="false" aria-controls="batchBody" aria-label="展开批量转码">展开</button>
+        </div>
+        <div id="batchBody" class="batch-body hidden">
+          <div class="batch-media-head">
+            <span class="batch-media-label">选择媒体（可多选）</span>
+            <div class="batch-media-actions">
+              <button id="btnBatchSelectAll" type="button" class="batch-mini-btn" aria-label="全选媒体">全选</button>
+              <button id="btnBatchSelectNone" type="button" class="batch-mini-btn" aria-label="清空媒体选择">清空</button>
+            </div>
+          </div>
+          <div id="batchMediaList" class="batch-media-list" role="group" aria-label="批量选择媒体"></div>
+          <div class="param-grid-2 batch-target">
+            <div>
+              <label for="paramBatchFormat" class="field-label">目标格式</label>
+              <select id="paramBatchFormat" class="ed-input ed-select field-control">
+                <option value="mp4">MP4</option>
+                <option value="webm">WebM</option>
+                <option value="mov">MOV</option>
+                <option value="mkv">MKV</option>
+              </select>
+            </div>
+            <div>
+              <label for="paramBatchQuality" class="field-label">画质预设</label>
+              <select id="paramBatchQuality" class="ed-input ed-select field-control">
+                <option value="high">高画质</option>
+                <option value="balanced" selected>均衡</option>
+                <option value="small">体积优先</option>
+              </select>
+            </div>
+          </div>
+          <div class="batch-actions">
+            <button id="btnBatchStart" type="button" class="btn-batch-start" aria-label="开始批量转码">开始批量转码</button>
+            <button id="btnBatchCancel" type="button" class="btn-batch-cancel hidden" aria-label="取消批量转码">取消批量转码</button>
+          </div>
+          <div id="batchQueue" class="batch-queue" role="list" aria-label="批量任务队列"></div>
+        </div>
+      </section>
+
       <!-- 4. Output History -->
       <div class="history-section">
         <div class="history-header">

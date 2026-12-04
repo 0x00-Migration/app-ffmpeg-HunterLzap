@@ -45,6 +45,13 @@ const state = {
   activeJobId: '',
   activeCompareId: null,
   confirmAction: null,
+  batch: {
+    running: false,
+    cancelled: false,
+    currentJobId: '',
+    items: [],
+    selected: new Set(),
+  },
 }
 
 let activeEventSource = null
@@ -628,6 +635,7 @@ async function refreshState({ applySettings = false } = {}) {
   }
 
   renderLoadedMedia()
+  renderBatchMediaList()
   renderHistory()
 }
 
@@ -819,6 +827,205 @@ function fallbackCopy(text) {
     showToast('已复制命令')
   } catch {}
   document.body.removeChild(ta)
+}
+
+/* ── Batch Transcode Queue ── */
+const BATCH_STATUS_TEXT = { waiting: '等待', running: '处理中', done: '完成', failed: '失败', cancelled: '已取消' }
+
+function batchSelectedIds() {
+  return state.mediaFiles.map((m) => m.id).filter((id) => state.batch.selected.has(id))
+}
+
+function updateBatchSectionVisibility() {
+  const section = el('batchSection')
+  if (!section) return
+  section.classList.toggle('hidden', (state.mediaFiles || []).length === 0)
+}
+
+function renderBatchMediaList() {
+  const list = el('batchMediaList')
+  if (!list) return
+  const media = state.mediaFiles || []
+  // Drop selections for media that no longer exist.
+  for (const id of [...state.batch.selected]) {
+    if (!media.some((m) => m.id === id)) state.batch.selected.delete(id)
+  }
+  if (media.length === 0) {
+    list.innerHTML = '<div class="batch-empty">暂无已导入媒体</div>'
+  } else {
+    list.innerHTML = media
+      .map((m) => {
+        const checked = state.batch.selected.has(m.id)
+        return `<label class="batch-media-item">
+          <input type="checkbox" data-media-id="${escapeHtml(m.id)}" aria-label="选择媒体 ${escapeHtml(m.name)}" ${checked ? 'checked' : ''} />
+          <span class="bm-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>
+          <span class="bm-meta">${formatTimecode(getMediaDuration(m))}</span>
+        </label>`
+      })
+      .join('')
+  }
+  updateBatchSectionVisibility()
+}
+
+function renderBatchQueue() {
+  const queue = el('batchQueue')
+  if (!queue) return
+  const items = state.batch.items || []
+  queue.innerHTML = items
+    .map((it) => {
+      const st = it.status
+      const statusText = st === 'running' ? `处理中 ${Math.round(it.progress || 0)}%` : BATCH_STATUS_TEXT[st] || st
+      const statusCls = st === 'done' ? 'is-done' : st === 'failed' ? 'is-failed' : st === 'cancelled' ? 'is-cancelled' : ''
+      const progressHtml =
+        st === 'running'
+          ? `<div class="batch-progress" role="progressbar" aria-label="批量任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(it.progress || 0)}"><div class="batch-progress-fill" style="width:${Math.round(it.progress || 0)}%"></div></div>`
+          : ''
+      const metaHtml =
+        st === 'done' && it.outputSize
+          ? `<div class="batch-item-meta tabular-nums">${formatBytes(it.outputSize)}</div>`
+          : st === 'failed' && it.error
+            ? `<div class="batch-item-meta">${escapeHtml(it.error)}</div>`
+            : ''
+      const actionsHtml =
+        st === 'done' && it.jobId
+          ? `<div class="batch-item-actions">
+               <a href="/api/files/job/${encodeURIComponent(it.jobId)}?download=1" download="${escapeHtml(it.outputName)}" aria-label="下载 ${escapeHtml(it.outputName)}">下载</a>
+               <button type="button" data-batch-delete="${escapeHtml(it.jobId)}" aria-label="删除 ${escapeHtml(it.outputName)}">删除</button>
+             </div>`
+          : ''
+      return `<div class="batch-item" role="listitem">
+        <div class="batch-item-top">
+          <span class="batch-item-name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</span>
+          <span class="batch-item-status ${statusCls}">${escapeHtml(statusText)}</span>
+        </div>
+        ${progressHtml}${metaHtml}${actionsHtml}
+      </div>`
+    })
+    .join('')
+}
+
+function updateBatchControls() {
+  const running = state.batch.running
+  el('btnBatchStart').disabled = running
+  el('btnBatchStart').textContent = running ? '批量处理中…' : '开始批量转码'
+  el('btnBatchCancel').classList.toggle('hidden', !running)
+}
+
+function watchJobProgress(jobId, onProgress) {
+  return new Promise((resolve, reject) => {
+    const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/events`)
+    let settled = false
+    es.onmessage = (ev) => {
+      try {
+        const job = JSON.parse(ev.data)
+        if (job.status === 'running') {
+          onProgress?.(job.progress || 0)
+        } else if (job.status === 'done') {
+          if (!settled) {
+            settled = true
+            resolve(job)
+          }
+        } else if (job.status === 'failed' || job.status === 'cancelled') {
+          if (!settled) {
+            settled = true
+            const err = new Error(job.error || `Job ${job.status}`)
+            err.status = job.status
+            reject(err)
+          }
+        }
+      } catch {}
+    }
+    es.onerror = () => {
+      // The server ends the stream after the terminal event; close here so the SSE
+      // request completes as a normal 200 (keeps acdev network --failed at zero).
+      try {
+        es.close()
+      } catch {}
+      if (!settled) {
+        settled = true
+        reject(new Error('Lost progress stream'))
+      }
+    }
+  })
+}
+
+async function startBatchTranscode() {
+  if (state.batch.running) return
+  const ids = batchSelectedIds()
+  if (ids.length === 0) {
+    showToast('请至少选择一个媒体')
+    return
+  }
+  const format = el('paramBatchFormat').value
+  const quality = toApiQuality(el('paramBatchQuality').value)
+  const items = ids.map((id) => {
+    const m = state.mediaFiles.find((x) => x.id === id)
+    return { mediaId: id, name: m ? m.name : id, status: 'waiting', progress: 0, outputName: '', outputSize: 0, jobId: '', error: '' }
+  })
+  state.batch = { running: true, cancelled: false, currentJobId: '', items, selected: state.batch.selected }
+  renderBatchQueue()
+  updateBatchControls()
+
+  for (let i = 0; i < items.length; i++) {
+    if (state.batch.cancelled) {
+      for (let j = i; j < items.length; j++) if (items[j].status === 'waiting') items[j].status = 'cancelled'
+      renderBatchQueue()
+      break
+    }
+    const item = items[i]
+    item.status = 'running'
+    item.progress = 0
+    renderBatchQueue()
+    try {
+      const res = await fetch('/api/jobs/transcode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaId: item.mediaId, format, quality }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.ok) throw new Error(data.error || '任务启动失败')
+      state.batch.currentJobId = data.job.id
+      item.jobId = data.job.id
+      const done = await watchJobProgress(data.job.id, (pct) => {
+        item.progress = pct
+        renderBatchQueue()
+      })
+      item.status = 'done'
+      item.progress = 100
+      item.outputName = done.outputName
+      item.outputSize = done.outputSize
+    } catch (err) {
+      if (state.batch.cancelled || err?.status === 'cancelled') item.status = 'cancelled'
+      else {
+        item.status = 'failed'
+        item.error = err instanceof Error ? err.message : String(err)
+      }
+    }
+    state.batch.currentJobId = ''
+    renderBatchQueue()
+    await refreshState()
+  }
+
+  state.batch.running = false
+  updateBatchControls()
+  renderBatchQueue()
+  if (state.batch.cancelled) {
+    showToast('已取消批量转码')
+  } else {
+    const ok = items.filter((x) => x.status === 'done').length
+    showToast(`批量转码完成：${ok}/${items.length}`)
+  }
+}
+
+function cancelBatchTranscode() {
+  if (!state.batch.running) return
+  state.batch.cancelled = true
+  if (state.batch.currentJobId) {
+    fetch(`/api/jobs/${encodeURIComponent(state.batch.currentJobId)}/cancel`, { method: 'POST' }).catch(() => {})
+  }
+  for (const it of state.batch.items) if (it.status === 'waiting') it.status = 'cancelled'
+  renderBatchQueue()
+  updateBatchControls()
 }
 
 function bindEvents() {
@@ -1068,6 +1275,45 @@ function bindEvents() {
     const dur = getMediaDuration(media)
     state.trimEnd = Math.min(dur, Math.max(parseTimecode(e.target.value), state.trimStart + 0.5))
     updateTrimUI()
+  })
+
+  // Batch transcode queue
+  el('btnBatchToggle').addEventListener('click', () => {
+    const body = el('batchBody')
+    const expand = body.classList.contains('hidden')
+    body.classList.toggle('hidden', !expand)
+    el('btnBatchToggle').setAttribute('aria-expanded', expand ? 'true' : 'false')
+    el('btnBatchToggle').textContent = expand ? '收起' : '展开'
+    if (expand) {
+      renderBatchMediaList()
+      renderBatchQueue()
+    }
+  })
+  el('btnBatchSelectAll').addEventListener('click', () => {
+    for (const m of state.mediaFiles) state.batch.selected.add(m.id)
+    renderBatchMediaList()
+  })
+  el('btnBatchSelectNone').addEventListener('click', () => {
+    state.batch.selected.clear()
+    renderBatchMediaList()
+  })
+  el('batchMediaList').addEventListener('change', (e) => {
+    const cb = e.target.closest('input[type="checkbox"][data-media-id]')
+    if (!cb) return
+    if (cb.checked) state.batch.selected.add(cb.dataset.mediaId)
+    else state.batch.selected.delete(cb.dataset.mediaId)
+  })
+  el('btnBatchStart').addEventListener('click', startBatchTranscode)
+  el('btnBatchCancel').addEventListener('click', cancelBatchTranscode)
+  el('batchQueue').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-batch-delete]')
+    if (!btn) return
+    const jobId = btn.dataset.batchDelete
+    await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' })
+    state.batch.items = state.batch.items.filter((it) => it.jobId !== jobId)
+    renderBatchQueue()
+    await refreshState()
+    showToast('已删除产物')
   })
 
   el('btnExecute').addEventListener('click', startProcessing)
